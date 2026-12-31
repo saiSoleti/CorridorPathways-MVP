@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: corridor
+          POSTGRES_PASSWORD: corridor_demo_only
+          POSTGRES_DB: corridor
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U corridor"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CORRIDOR_DATABASE_URL: postgresql+asyncpg://corridor:corridor_demo_only@localhost:5432/corridor
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Lint
+        run: uv run ruff check .
+      - name: Format
+        run: uv run ruff format --check .
+      - name: Typecheck
+        run: uv run mypy app
+      - name: Migrate
+        run: uv run alembic upgrade head
+      - name: Test
+        run: uv run pytest -q
+      - name: Dependency audit
+        run: uv export --frozen --no-dev --no-emit-project --format requirements-txt > requirements.txt && uv run pip-audit -r requirements.txt --strict
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t corridor-api .
